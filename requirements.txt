@@ -1,0 +1,44 @@
+# --- API ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.0
+python-multipart==0.0.20
+
+# --- DB ---
+SQLAlchemy==2.0.36
+psycopg[binary]==3.2.3
+pgvector==0.3.6
+alembic==1.14.0
+
+# --- LLM ---
+anthropic==0.42.0
+
+# --- Embeddings (locali) ---
+sentence-transformers==3.3.1
+torch==2.5.1
+
+# --- Parsing documenti ---
+pymupdf==1.25.1          # PDF: testo + layout + immagini
+python-docx==1.1.2
+python-pptx==1.0.2
+pytesseract==0.3.13      # OCR per PDF scansionati / immagini
+Pillow==11.0.0
+beautifulsoup4==4.12.3
+markdown-it-py==3.0.0
+
+# --- Riconoscimento formule (opzionale: FORMULA_RECOGNITION != off) ---
+# transformers==4.47.1     # Nougat
+# pix2tex==0.1.2           # pix2tex
+
+# --- Grafo ---
+networkx==3.4.2
+
+# --- Frontend ---
+streamlit==1.41.1
+requests==2.32.3
+
+# --- Dev ---
+pytest==8.3.4
+pytest-asyncio==0.25.0
+ruff==0.8.4

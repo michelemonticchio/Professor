@@ -1,0 +1,26 @@
+[project]
+name = "professore"
+version = "0.1.0"
+description = "Tutor che impara da una cartella di materiale didattico e ne deriva un percorso di lezioni"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "E501",    # lunghezza riga: gestita dal formatter
+    "B008",    # Depends() nei default: è il pattern idiomatico di FastAPI
+    "RUF001",  # caratteri unicode ambigui: i testi sono in italiano
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
