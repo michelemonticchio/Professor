@@ -1,374 +1,378 @@
 # Professore
 
-Un tutor che parte ignorante. Gli si dà una cartella di materiale — dispense, slide, appunti, PDF scansionati, anche annidati in sottocartelle — e lui la analizza, ne ricostruisce la struttura concettuale, e da quella deriva un percorso di lezioni dettagliate con esercizi e tracciamento dei progressi.
+A tutor that starts out knowing nothing. Give it a folder of material — lecture notes, slides, scanned PDFs, even nested in subfolders — and it analyzes it, reconstructs its conceptual structure, and derives from that a path of detailed lessons with exercises and progress tracking.
 
-Il vincolo di progetto è uno: **non deve riassumere**. Un riassunto è ciò che un LLM produce di default davanti a molto testo, ed è inutile per chi deve imparare. Qui il sistema fa l'opposto — espande i passaggi impliciti, mostra i conti che il libro salta, e ogni affermazione resta tracciabile alla pagina da cui viene.
+There is one project constraint: **it must not summarize**. A summary is what an LLM produces by default when faced with a lot of text, and it's useless to someone trying to learn. Here the system does the opposite — it expands the implicit steps, shows the arithmetic the textbook skips, and every claim stays traceable to the page it comes from.
 
 ---
 
-## Indice
+## Table of contents
 
-- [Come funziona](#come-funziona)
-- [Avvio rapido](#avvio-rapido)
-- [Decisioni architetturali](#decisioni-architetturali)
-- [Struttura del progetto](#struttura-del-progetto)
+- [How it works](#how-it-works)
+- [Quick start](#quick-start)
+- [Architectural decisions](#architectural-decisions)
+- [Project structure](#project-structure)
 - [API](#api)
-- [Valutazione](#valutazione)
-- [Costi](#costi)
-- [Limiti noti](#limiti-noti)
+- [Evaluation](#evaluation)
+- [Costs](#costs)
+- [Known limitations](#known-limitations)
 - [Roadmap](#roadmap)
 
 ---
 
-## Come funziona
+## How it works
 
 ```
-  cartella di materiale
+  folder of material
           │
           ▼
-   ┌─────────────┐   walk ricorsivo, dedup per hash SHA-256
-   │  INGESTION  │   filtri anti-rumore, adapter metadati della sorgente
-   │             │   parser PDF/DOCX/PPTX/MD/HTML/immagini, OCR sulle scansioni
-   │             │   riconoscimento formule sulle sole pagine matematiche
-   │             │   chunking strutturale (mai a cavallo di una sezione)
-   └──────┬──────┘   embedding locali multilingua
+   ┌─────────────┐   recursive walk, dedup by SHA-256 hash
+   │  INGESTION  │   anti-noise filters, source metadata adapters
+   │             │   PDF/DOCX/PPTX/MD/HTML/image parsers, OCR on scans
+   │             │   formula recognition on math-heavy pages only
+   │             │   structural chunking (never crosses a section boundary)
+   └──────┬──────┘   local multilingual embeddings
           ▼
-   ┌─────────────┐   MAP    estrazione concetti per gruppi di chunk
-   │  KNOWLEDGE  │   REDUCE dedup semantica (coseno + conferma LLM)
-   │    GRAPH    │   LINK   archi di prerequisito su finestre scorrevoli
-   │             │   ORDER  rottura cicli + ordinamento topologico
+   ┌─────────────┐   MAP     concept extraction over chunk groups
+   │  KNOWLEDGE  │   REDUCE  semantic dedup (cosine + LLM confirmation)
+   │    GRAPH    │   LINK    prerequisite edges over sliding windows
+   │             │   ORDER   cycle breaking + topological sort
    └──────┬──────┘
           ▼
-   ┌─────────────┐   retrieval ibrido (denso + lessicale, fusi con RRF)
-   │  TEACHING   │   generazione lezione con citazioni obbligatorie
-   │             │   verifica delle citazioni → punteggio di groundedness
+   ┌─────────────┐   hybrid retrieval (dense + lexical, fused with RRF)
+   │  TEACHING   │   lesson generation with mandatory citations
+   │             │   citation verification → groundedness score
    └──────┬──────┘
           ▼
-   ┌─────────────┐   esercizi tarati sul concetto
-   │   STUDENT   │   correzione con rubrica
-   │    MODEL    │   Bayesian Knowledge Tracing + ripasso spaziato
+   ┌─────────────┐   exercises calibrated to the concept
+   │   STUDENT   │   rubric-based grading
+   │    MODEL    │   Bayesian Knowledge Tracing + spaced review
    └─────────────┘
 ```
 
-Il pezzo centrale è il **grafo dei prerequisiti**. Non è un indice: è un DAG in cui un arco `A → B` significa «senza A, B non si capisce». L'ordine delle lezioni è un ordinamento topologico su quel grafo, e questo garantisce per costruzione che nessun argomento venga presentato prima di ciò che presuppone — proprietà che l'eval harness verifica come test di regressione.
+The central piece is the **prerequisite graph**. It isn't an index: it's a DAG where an edge `A → B` means "without A, B doesn't make sense." Lesson order is a topological sort over that graph, and this guarantees by construction that no topic is ever presented before what it presupposes — a property the eval harness verifies as a regression test.
 
 ---
 
-## Avvio rapido
+## Quick start
 
 ```bash
 git clone <repo> && cd professore
-cp .env.example .env          # inserire ANTHROPIC_API_KEY
+cp .env.example .env          # set ANTHROPIC_API_KEY
 docker compose up -d --build
 docker compose exec api python -m scripts.init_db
 ```
 
-Metti il materiale in `./data/` (viene montata come `/data` nel container) e lancia la pipeline:
+Put your material in `./data/` (mounted as `/data` in the container) and run the pipeline:
 
 ```bash
 docker compose exec api python -m scripts.ingest \
     --path /data/AnalisiMatematica --course "Analisi 1"
 ```
 
-Output tipico:
+Typical output:
 
 ```
-[1/2] Ingestione del materiale...
+[1/2] Ingesting material...
         files: 34
           new: 34
        chunks: 1187
         pages: 892
-[2/2] Estrazione concetti e prerequisiti...
+[2/2] Extracting concepts and prerequisites...
    raw_concepts: 611
        concepts: 208
           edges: 341
   cycles_broken: 4
       max_depth: 11
 
-   Costo LLM: $0.9130
+   LLM cost: $0.9130
 
-Prime lezioni in programma:
-     1. [d1] Insieme dei numeri reali
-     2. [d2] Estremo superiore e inferiore
-     3. [d2] Successione numerica
+First scheduled lessons:
+     1. [d1] The set of real numbers
+     2. [d2] Supremum and infimum
+     3. [d2] Numerical sequences
      ...
 ```
 
-Poi:
+Then:
 
-- interfaccia studente su http://localhost:8501
-- API e documentazione interattiva su http://localhost:8000/docs
+- student interface at http://localhost:8501
+- API and interactive docs at http://localhost:8000/docs
 
-Senza Docker: serve un Postgres 16 con l'estensione `pgvector`, `tesseract-ocr` con i pacchetti lingua, e `pip install -r requirements.txt`.
-
----
-
-## Decisioni architetturali
-
-Le scelte sotto sono quelle che hanno alternative ragionevoli. Per ciascuna, il motivo e il prezzo pagato.
-
-### Un solo Postgres invece di un vector DB dedicato
-
-`pgvector` per la ricerca densa, `tsvector` per quella lessicale, tabelle relazionali per tutto il resto. Un vector store separato (Qdrant, Pinecone, Weaviate) darebbe filtri più espressivi e indici più veloci su collezioni enormi, ma introdurrebbe due sorgenti di verità da tenere sincronizzate e un secondo servizio da gestire.
-
-A questa scala — decine di migliaia di chunk per corso — HNSW su pgvector è ampiamente sufficiente, e in cambio si ottengono transazioni ACID: se l'ingestione di un file fallisce a metà, il rollback porta via chunk ed embedding insieme, senza orfani.
-
-### Il rumore si deduce dai dati, non si codifica
-
-Una cartella di materiale reale non contiene solo materiale. Misurato su un
-export di MIT OpenCourseWare (6.551J, 103 file): 49 pagine HTML per l'84%
-navigazione ripetuta, una libreria JavaScript vendorizzata con il suo
-`CONTRIBUTING.md`, 21 fra loghi e pulsanti che finivano in OCR, e `robots.txt`.
-Il 29% dei chunk era spazzatura.
-
-Il filtro più interessante è quello del boilerplate: invece di scrivere regole
-per OCW, raccolgo tutte le righe di testo delle pagine HTML del corso e scarto
-quelle presenti in più dell'80% delle pagine. Il template si deduce dai dati,
-quindi funziona identico su un export Moodle o su pagine salvate con `wget`.
-Sotto quattro pagine il filtro si disattiva da solo: la statistica non
-reggerebbe, e rimuovere contenuto vero è peggio che tenere del rumore.
-
-Risultato: 103 file → 81, 430 chunk → 319, e la quota di contenuto reale passa
-dal 71% al 96%.
-
-### Gli adapter: usare i metadati invece di reinferirli
-
-Molte cartelle sono export di piattaforme che portano con sé titoli e
-descrizioni scritti dal docente. Il sidecar di OCW per la lezione 7 dice
-«Circuit Descriptions of a Real Acoustic System, Acoustic Element Values and
-Physics Two Terminal Elements»: è già un elenco di concetti, ed è più
-affidabile di qualunque inferenza sul PDF.
-
-Il core non conosce nessuna piattaforma: chiede al registry se qualcuno
-riconosce la cartella e, se nessuno risponde, procede senza. Aggiungere una
-piattaforma significa scrivere una classe con `detect` ed `extract`.
-
-Effetto collaterale che vale da solo: le citazioni. Senza adapter una lezione
-citerebbe `static_resources/00610bbb35656bb99990aa06a6b78205_lec_7_2004.pdf`;
-con l'adapter cita «Lecture 7 (2004)».
-
-### Le formule: si sceglie quali pagine valgono il costo
-
-L'estrazione testuale appiattisce la matematica — una frazione diventa due
-righe, gli apici spariscono. Un modello vision (Nougat) legge la pagina
-renderizzata e restituisce LaTeX, ma su CPU costa minuti per pagina: passarci
-l'intero corso è insostenibile.
-
-Quindi `math_density` assegna a ogni pagina un punteggio di "matematicità" con
-un'euristica sui caratteri, e solo le pagine sopra soglia vanno al modello.
-La soglia è calibrata su dati veri: sui 334 pagine del corso di riferimento la
-densità mediana per documento è 0.018 e le lezioni più matematiche arrivano a
-0.18, quindi 0.06 seleziona circa un quinto delle pagine. L'euristica non deve
-essere precisa, deve essere prudente — un falso positivo costa tempo, un falso
-negativo perde una formula.
-
-Il riconoscimento è disattivato di default e, se le dipendenze mancano, la
-pipeline registra un avviso e prosegue: è un miglioramento, non un requisito.
-
-### La lingua del corso arriva fino a Postgres
-
-`Course.language` esisteva ma non lo usava nessuno: la ricerca full-text girava
-sempre con la configurazione italiana e l'OCR con `ita+eng`. Su un corso in
-inglese significa stemming e stopword sbagliati — retrieval degradato senza
-alcun errore visibile.
-
-Ora la colonna `tsv` non è più GENERATED ma viene popolata in ingestione con la
-configurazione della lingua del corso, e la query usa la stessa. Costo: il
-codice applicativo diventa responsabile di riempirla. Beneficio: corsi in
-lingue diverse convivono nello stesso database, cosa che una colonna generata
-non può fare perché non può dipendere da un'altra tabella.
-
-### Retrieval ibrido, fuso con Reciprocal Rank Fusion
-
-La ricerca densa capisce le parafrasi ma manca i termini rari: un simbolo, un acronimo, il nome di un teorema che il modello di embedding non ha mai incontrato. La full-text di Postgres li trova esattamente ma non generalizza. Su materiale didattico — denso di notazione e nomi propri — servono entrambe.
-
-Per fonderle, RRF invece di una somma pesata dei punteggi: distanza coseno e `ts_rank` vivono su scale incomparabili e instabili da query a query, quindi una combinazione lineare richiederebbe ricalibrazione continua. RRF usa solo la **posizione in classifica**, non il punteggio, ed è robusta senza tuning.
-
-Sopra la fusione c'è **MMR**: senza, i primi *k* risultati sono spesso cinque riformulazioni dello stesso paragrafo, perché i libri ripetono. Per costruire una lezione servono fonti complementari.
-
-### Embedding locali
-
-`intfloat/multilingual-e5-base` su CPU. Costo marginale zero per pagina indicizzata, nessun dato di studio che lascia la macchina, nessuna seconda dipendenza da provider. Un modello a pagamento darebbe qualche punto di qualità in più sul retrieval; a fronte di indicizzare migliaia di pagine, non compensa.
-
-Dettaglio non ovvio: e5 richiede i prefissi `query:` e `passage:`. Ometterli è l'errore più comune con questa famiglia di modelli e degrada il retrieval in modo silenzioso.
-
-### Il grafo si estrae in map-reduce, non in una passata
-
-Il materiale non entra in nessun contesto, per quanto grande. Si estraggono concetti a gruppi di chunk, poi si deduplica.
-
-La **dedup è il passaggio critico**: lo stesso concetto emerge da capitoli diversi con nomi diversi, e senza fusione il grafo diventa una nuvola di sinonimi. La strategia è union-find su un grafo di similarità coseno: sopra 0.965 si fonde automaticamente, fra 0.90 e 0.965 decide un modello economico in batch, sotto sono concetti distinti. Solo la fascia ambigua costa una chiamata, e i confronti sono O(n²) su vettori — non su chiamate LLM.
-
-### I cicli si rompono, non si ignorano
-
-Un LLM che propone archi di prerequisito produce cicli: le definizioni circolari nei libri esistono davvero. Il Feedback Arc Set minimo è NP-hard, quindi si usa l'euristica greedy standard — finché esiste un ciclo, si rimuove l'arco a confidenza più bassa.
-
-Gli archi rimossi non vengono cancellati: restano in tabella con `removed_by_cycle_break = true`. Un ciclo segnala un punto in cui il materiale si morde la coda, ed è informazione diagnostica utile allo studente quanto al sistema.
-
-### L'ordinamento topologico ha un tie-break didattico
-
-Kahn lascia libera la scelta fra i nodi disponibili. Qui la scelta non è arbitraria: a parità di vincoli si preferisce il concetto **più facile** (non si apre un corso dalla parte difficile), poi quello che **sblocca più concetti a valle** (massimizza il progresso), poi il nome — solo per rendere l'output deterministico, e quindi testabile.
-
-### Le citazioni si verificano, non si sperano
-
-Ogni lezione cita gli estratti con marcatori `[S1]`, `[S2]`. Dopo la generazione, `check_grounding` controlla che ogni marcatore punti a un estratto **realmente fornito al modello**, e calcola tre numeri: validità dei marcatori, densità di citazione, copertura delle fonti. Il punteggio composito è salvato con la lezione e mostrato all'utente con un semaforo.
-
-Questa è la differenza fra un tutor affidabile e un generatore di testo plausibile: una fonte inventata viene rilevata, non pubblicata.
-
-### Modello dello studente: BKT, non percentuale di risposte corrette
-
-La media delle risposte corrette non distingue «tre errori all'inizio poi sempre giusto» da «sempre giusto poi tre errori», non tiene conto del fatto che una domanda a scelta multipla si indovina una volta su quattro, e non produce una probabilità con cui decidere se andare avanti.
-
-BKT è un HMM a due stati con quattro parametri (`p_init`, `p_learn`, `p_slip`, `p_guess`) e risolve tutti e tre i problemi restando interpretabile. Il tasso di guess è per tipo di domanda: 0.5 per un vero/falso, 0.05 per un esercizio. Senza questa correzione, una raffica di vero/falso indovinati porta la padronanza stimata quasi a 1.
-
-Sopra BKT c'è uno scheduler di ripasso in stile SM-2, perché sapere non basta: va mantenuto.
-
-### Routing dei modelli
-
-Tre modelli per tre livelli di difficoltà del compito: Sonnet per generare lezioni ed estrarre concetti, Haiku per dedup e correzione delle domande chiuse. Le risposte a scelta multipla non passano affatto dall'LLM — confrontare `"B" == "B"` in Python costa zero.
-
-Il system prompt del professore è statico fra una lezione e l'altra, quindi viene marcato cacheabile: su un corso da duecento lezioni si paga una volta invece di duecento.
-
-### FastAPI sincrono, job in BackgroundTasks
-
-Gli endpoint sono definiti con `def` e non `async def`: FastAPI li esegue in threadpool, quindi il DB sincrono non blocca l'event loop, e si evita la complessità di SQLAlchemy asincrono che a questa scala non ripaga.
-
-I job lunghi (ingestione, costruzione grafo) girano in `BackgroundTasks`, ma il loro **stato vive in tabella**, non in memoria. È il compromesso consapevole del progetto: funziona con una sola istanza, e passare a RQ o Celery significherà cambiare la riga che schedula, non il modello dati.
+Without Docker: you need a Postgres 16 with the `pgvector` extension, `tesseract-ocr` with the language packs, and `pip install -r requirements.txt`.
 
 ---
 
-## Struttura del progetto
+## Architectural decisions
+
+The choices below are the ones with reasonable alternatives. For each, the reason and the price paid.
+
+### A single Postgres instead of a dedicated vector DB
+
+`pgvector` for dense search, `tsvector` for lexical search, relational tables for everything else. A separate vector store (Qdrant, Pinecone, Weaviate) would give more expressive filters and faster indexes on huge collections, but it would introduce two sources of truth to keep in sync and a second service to operate.
+
+At this scale — tens of thousands of chunks per course — HNSW on pgvector is more than sufficient, and in exchange you get ACID transactions: if ingesting a file fails halfway through, the rollback takes chunks and embeddings down together, with no orphans.
+
+### Noise is inferred from the data, not hardcoded
+
+A real folder of material doesn't contain only material. Measured on an
+MIT OpenCourseWare export (6.551J, 103 files): 49 HTML pages that were 84%
+repeated navigation, a vendored JavaScript library complete with its
+`CONTRIBUTING.md`, 21 logos and buttons that ended up going through OCR, and
+a `robots.txt`. 29% of chunks were junk.
+
+The most interesting filter is the boilerplate one: instead of writing rules
+for OCW specifically, it collects every line of text from the course's HTML
+pages and discards the ones present in more than 80% of pages. The template
+is inferred from the data, so it works identically on a Moodle export or on
+pages saved with `wget`. Below four pages the filter disables itself
+automatically: the statistic wouldn't hold up, and removing real content is
+worse than keeping some noise.
+
+Result: 103 files → 81, 430 chunks → 319, and the share of real content goes
+from 71% to 96%.
+
+### Adapters: use the metadata instead of re-inferring it
+
+Many folders are exports from platforms that carry along titles and
+descriptions written by the instructor. The OCW sidecar for lecture 7 reads
+"Circuit Descriptions of a Real Acoustic System, Acoustic Element Values and
+Physics Two Terminal Elements" — that's already a list of concepts, and it's
+more reliable than any inference run on the PDF itself.
+
+The core doesn't know about any specific platform: it asks the registry
+whether anyone recognizes the folder and, if no one answers, it proceeds
+without one. Adding a platform means writing a class with `detect` and
+`extract`.
+
+A side effect worth having on its own: citations. Without an adapter a
+lesson would cite
+`static_resources/00610bbb35656bb99990aa06a6b78205_lec_7_2004.pdf`; with the
+adapter it cites "Lecture 7 (2004)."
+
+### Formulas: choosing which pages are worth the cost
+
+Text extraction flattens math — a fraction becomes two lines, superscripts
+disappear. A vision model (Nougat) reads the rendered page and returns
+LaTeX, but on CPU it costs minutes per page: running it on the entire course
+is not sustainable.
+
+So `math_density` assigns every page a "mathiness" score using a
+character-based heuristic, and only pages above the threshold go to the
+model. The threshold is calibrated on real data: across the 334 pages of the
+reference course the median per-document density is 0.018 and the most
+math-heavy lectures reach 0.18, so 0.06 selects about a fifth of the pages.
+The heuristic doesn't need to be precise, it needs to be cautious — a false
+positive costs time, a false negative loses a formula.
+
+Recognition is disabled by default, and if the dependencies are missing the
+pipeline logs a warning and continues: it's an enhancement, not a
+requirement.
+
+### Course language propagates all the way to Postgres
+
+`Course.language` existed but nothing used it: full-text search always ran
+with the Italian configuration and OCR always ran with `ita+eng`. On an
+English course that means the wrong stemming and stopwords — degraded
+retrieval with no visible error.
+
+Now the `tsv` column is no longer GENERATED but is populated at ingestion
+time with the course's language configuration, and the query uses the same
+one. Cost: application code becomes responsible for populating it. Benefit:
+courses in different languages can coexist in the same database, which a
+generated column can't do because it can't depend on another table.
+
+### Hybrid retrieval, fused with Reciprocal Rank Fusion
+
+Dense search understands paraphrases but misses rare terms: a symbol, an acronym, the name of a theorem the embedding model never encountered. Postgres full-text finds those exactly but doesn't generalize. On educational material — dense with notation and proper nouns — you need both.
+
+To fuse them, RRF instead of a weighted sum of scores: cosine distance and `ts_rank` live on incomparable scales that are unstable from query to query, so a linear combination would need constant recalibration. RRF only uses **rank position**, not the score, and is robust without tuning.
+
+On top of the fusion sits **MMR**: without it, the top *k* results are often five rephrasings of the same paragraph, because textbooks repeat themselves. Building a lesson requires complementary sources.
+
+### Local embeddings
+
+`intfloat/multilingual-e5-base` on CPU. Zero marginal cost per indexed page, no study data ever leaves the machine, no second provider dependency. A paid model would give a few extra points of retrieval quality; against indexing thousands of pages, it doesn't pay off.
+
+Non-obvious detail: e5 requires the `query:` and `passage:` prefixes. Omitting them is the most common mistake with this model family and silently degrades retrieval.
+
+### The graph is extracted map-reduce style, not in one pass
+
+The material doesn't fit in any context window, however large. Concepts are extracted in groups of chunks, then deduplicated.
+
+**Dedup is the critical step**: the same concept emerges from different chapters under different names, and without merging, the graph becomes a cloud of synonyms. The strategy is union-find over a cosine-similarity graph: above 0.965 it merges automatically, between 0.90 and 0.965 a cheap model decides in batch, below that they're distinct concepts. Only the ambiguous band costs a call, and the comparisons are O(n²) on vectors — not on LLM calls.
+
+### Cycles are broken, not ignored
+
+An LLM proposing prerequisite edges produces cycles: circular definitions genuinely exist in textbooks. The minimum Feedback Arc Set is NP-hard, so the standard greedy heuristic is used — while a cycle exists, remove the lowest-confidence edge.
+
+Removed edges aren't deleted: they stay in the table with `removed_by_cycle_break = true`. A cycle flags a spot where the material chases its own tail, and that's diagnostic information as useful to the student as it is to the system.
+
+### Topological sort has a pedagogical tie-break
+
+Kahn's algorithm leaves the choice among available nodes unconstrained. Here the choice isn't arbitrary: given equal constraints, prefer the **easier** concept (you don't open a course with the hard part), then the one that **unlocks the most downstream concepts** (maximize progress), then the name — only to make the output deterministic, and therefore testable.
+
+### Citations are verified, not hoped for
+
+Every lesson cites excerpts with `[S1]`, `[S2]` markers. After generation, `check_grounding` checks that every marker points to an excerpt **actually provided to the model**, and computes three numbers: marker validity, citation density, source coverage. The composite score is saved with the lesson and shown to the user as a traffic light.
+
+This is the difference between a trustworthy tutor and a plausible text generator: a fabricated source gets caught, not published.
+
+### Student model: BKT, not percentage of correct answers
+
+The average of correct answers can't tell "three mistakes at the start then always right" apart from "always right then three mistakes at the end," doesn't account for the fact that a multiple-choice question gets guessed right one time in four, and doesn't produce a probability you can use to decide whether to move on.
+
+BKT is a two-state HMM with four parameters (`p_init`, `p_learn`, `p_slip`, `p_guess`) and solves all three problems while staying interpretable. The guess rate is per question type: 0.5 for true/false, 0.05 for an exercise. Without this correction, a lucky streak of guessed true/false answers pushes estimated mastery close to 1.
+
+On top of BKT sits an SM-2-style review scheduler, because knowing isn't enough — it has to be maintained.
+
+### Model routing
+
+Three models for three tiers of task difficulty: Sonnet to generate lessons and extract concepts, Haiku for dedup and grading closed-form questions. Multiple-choice answers never go through the LLM at all — comparing `"B" == "B"` in Python costs nothing.
+
+The professor's system prompt is static across lessons, so it's marked cacheable: on a two-hundred-lesson course, you pay for it once instead of two hundred times.
+
+### Synchronous FastAPI, jobs in BackgroundTasks
+
+Endpoints are defined with `def`, not `async def`: FastAPI runs them in a thread pool, so the synchronous DB doesn't block the event loop, and the complexity of async SQLAlchemy — which doesn't pay off at this scale — is avoided.
+
+Long-running jobs (ingestion, graph building) run in `BackgroundTasks`, but their **state lives in a table**, not in memory. This is the project's deliberate trade-off: it works with a single instance, and moving to RQ or Celery will mean changing the line that schedules the job, not the data model.
+
+---
+
+## Project structure
 
 ```
 professore/
-├── config.py              impostazioni da .env
-├── lang.py                lingua corso -> Postgres, Tesseract
-├── db.py                  engine e sessioni
-├── models.py              schema (11 tabelle)
-├── schemas.py             contratti API
+├── config.py              settings from .env
+├── lang.py                course language -> Postgres, Tesseract
+├── db.py                  engine and sessions
+├── models.py              schema (11 tables)
+├── schemas.py             API contracts
 ├── ingestion/
-│   ├── walker.py          scansione ricorsiva, dedup per hash
-│   ├── noise.py           boilerplate, asset, icone, nomi con hash
-│   ├── adapters/          metadati per piattaforma (base + mit-ocw)
-│   ├── parsers.py         PDF/DOCX/PPTX/MD/HTML/immagini + OCR
-│   ├── formulas.py        densità matematica + riconoscitori LaTeX
-│   ├── chunker.py         chunking strutturale con tracciamento pagina
-│   └── pipeline.py        orchestrazione idempotente
+│   ├── walker.py          recursive scan, dedup by hash
+│   ├── noise.py           boilerplate, assets, icons, hashed filenames
+│   ├── adapters/          per-platform metadata (base + mit-ocw)
+│   ├── parsers.py         PDF/DOCX/PPTX/MD/HTML/images + OCR
+│   ├── formulas.py        math density + LaTeX recognizers
+│   ├── chunker.py         structural chunking with page tracking
+│   └── pipeline.py        idempotent orchestration
 ├── knowledge/
-│   ├── embeddings.py      e5 multilingua, caricamento lazy
-│   ├── extractor.py       map-reduce: estrai → dedup → collega → ordina
-│   └── graph.py           DAG, rottura cicli, topological sort  ← modulo puro
+│   ├── embeddings.py      multilingual e5, lazy loading
+│   ├── extractor.py       map-reduce: extract → dedup → link → order
+│   └── graph.py           DAG, cycle breaking, topological sort  ← pure module
 ├── retrieval/
-│   └── hybrid.py          denso + lessicale, RRF, MMR
+│   └── hybrid.py          dense + lexical, RRF, MMR
 ├── teaching/
-│   ├── prompts.py         il "carattere" del professore
-│   ├── lesson.py          generazione + verifica delle citazioni
-│   └── practice.py        esercizi e correzione
+│   ├── prompts.py         the professor's "character"
+│   ├── lesson.py          generation + citation verification
+│   └── practice.py        exercises and grading
 ├── student/
-│   └── bkt.py             knowledge tracing + ripasso  ← modulo puro
+│   └── bkt.py             knowledge tracing + review  ← pure module
 ├── llm/
-│   ├── client.py          Claude: caching, retry, contabilità token
-│   ├── pricing.py         listino
-│   └── recorder.py        persistenza dei costi
+│   ├── client.py          Claude: caching, retries, token accounting
+│   ├── pricing.py         price list
+│   └── recorder.py        cost persistence
 └── api/                   FastAPI
 
-app/streamlit_app.py       interfaccia studente (solo chiamate REST)
-evals/harness.py           metriche di qualità
-tests/                     47 test, nessun DB e nessuna rete
+app/streamlit_app.py       student interface (REST calls only)
+evals/harness.py           quality metrics
+tests/                     47 tests, no DB and no network
 scripts/                   init_db, ingest
 ```
 
-I due moduli marcati **puro** (`graph.py`, `bkt.py`) non dipendono da database né da API: contengono la logica algoritmica e sono testabili in isolamento.
+The two modules marked **pure** (`graph.py`, `bkt.py`) depend on neither the database nor the API: they contain the algorithmic logic and are testable in isolation.
 
 ---
 
 ## API
 
-| Metodo | Endpoint | Cosa fa |
+| Method | Endpoint | What it does |
 |---|---|---|
-| `POST` | `/courses` | Registra un corso su una cartella |
-| `POST` | `/courses/{id}/ingest` | Avvia l'ingestione (job asincrono) |
-| `POST` | `/courses/{id}/build-graph` | Estrae concetti e prerequisiti |
-| `GET` | `/courses/{id}/graph` | Grafo completo con statistiche |
-| `GET` | `/courses/{id}/syllabus` | Sequenza delle lezioni |
-| `GET` | `/courses/{id}/jobs` | Avanzamento e costo dei job |
-| `POST` | `/lessons/concept/{id}` | Genera o recupera la lezione |
-| `POST` | `/lessons/{id}/ask` | Domanda di approfondimento |
-| `POST` | `/practice/concept/{id}/questions` | Genera esercizi |
-| `POST` | `/practice/questions/{id}/answer` | Correzione e feedback |
-| `GET` | `/progress/{student}/course/{course}` | Padronanza, ripassi, prossimi argomenti |
-| `GET` | `/progress/costs` | Spesa aggregata per scopo |
+| `POST` | `/courses` | Register a course on a folder |
+| `POST` | `/courses/{id}/ingest` | Start ingestion (async job) |
+| `POST` | `/courses/{id}/build-graph` | Extract concepts and prerequisites |
+| `GET` | `/courses/{id}/graph` | Full graph with statistics |
+| `GET` | `/courses/{id}/syllabus` | Lesson sequence |
+| `GET` | `/courses/{id}/jobs` | Job progress and cost |
+| `POST` | `/lessons/concept/{id}` | Generate or retrieve the lesson |
+| `POST` | `/lessons/{id}/ask` | Follow-up question |
+| `POST` | `/practice/concept/{id}/questions` | Generate exercises |
+| `POST` | `/practice/questions/{id}/answer` | Grading and feedback |
+| `GET` | `/progress/{student}/course/{course}` | Mastery, reviews, next topics |
+| `GET` | `/progress/costs` | Aggregated spend by purpose |
 
-Documentazione interattiva completa su `/docs`.
+Full interactive documentation at `/docs`.
 
 ---
 
-## Valutazione
+## Evaluation
 
 ```bash
-pytest -q                                    # 47 test unitari, ~2s, offline
-python -m evals.harness --course <uuid>      # metriche di qualità sul corso
+pytest -q                                    # 47 unit tests, ~2s, offline
+python -m evals.harness --course <uuid>      # quality metrics on a course
 ```
 
-L'harness misura sette cose:
+The harness measures seven things:
 
-| Metrica | Cosa cattura | Soglia |
+| Metric | What it captures | Threshold |
 |---|---|---|
-| `citation_validity` | marcatori che puntano a fonti reali | **1.0** — sotto, il modello inventa |
-| `citation_density` | paragrafi con almeno una fonte | > 0.7 |
-| `source_coverage` | materiale effettivamente usato | indicativa |
-| `syllabus_validity` | nessun concetto prima dei suoi prerequisiti | **1.0** — regressione sul sort |
-| `lesson_depth` | lunghezza lezione / lunghezza fonti | **> 1.0** — sotto, sta riassumendo |
-| `question_quality` | le domande verificano comprensione o memoria? | giudizio LLM su campione |
-| `cost_per_lesson_usd` | spesa media per lezione | — |
+| `citation_validity` | markers that point to real sources | **1.0** — below this, the model is fabricating |
+| `citation_density` | paragraphs with at least one source | > 0.7 |
+| `source_coverage` | material actually used | indicative |
+| `syllabus_validity` | no concept appears before its prerequisites | **1.0** — regression test on the sort |
+| `lesson_depth` | lesson length / source length | **> 1.0** — below this, it's summarizing |
+| `question_quality` | do questions test understanding or memory? | LLM judgment on a sample |
+| `cost_per_lesson_usd` | average cost per lesson | — |
 
-`lesson_depth` è la metrica che tiene onesto tutto il progetto: se scende sotto 1, il sistema è tornato a comprimere il materiale invece di insegnarlo, ed è un fallimento anche se ogni altra metrica è verde.
+`lesson_depth` is the metric that keeps the whole project honest: if it drops below 1, the system has gone back to compressing the material instead of teaching it, and that's a failure even if every other metric is green.
 
-I test unitari coprono gli algoritmi, non l'integrazione con l'LLM: ordinamento topologico e determinismo, rottura cicli sull'arco più debole, aggiornamento BKT e comportamento agli estremi, fusione RRF, rilevamento delle citazioni inventate, chunking con overlap e ricomposizione delle parole sillabate.
+Unit tests cover the algorithms, not LLM integration: topological sort and determinism, cycle breaking on the weakest edge, BKT updates and edge-case behavior, RRF fusion, detection of fabricated citations, chunking with overlap and rejoining hyphenated words.
 
 ---
 
-## Costi
+## Costs
 
-Ordini di grandezza misurati su un corso di ~900 pagine (i valori dipendono da materiale e listino):
+Orders of magnitude measured on a ~900-page course (actual values depend on the material and the price list):
 
-| Fase | Costo | Note |
+| Phase | Cost | Notes |
 |---|---|---|
-| Ingestione | $0 | embedding locali |
-| Costruzione del grafo | ~$0.90 | una volta per corso |
-| Lezione | ~$0.03 | system prompt in cache |
-| Esercitazione (5 domande) | ~$0.01 | |
-| Correzione risposta aperta | ~$0.001 | Haiku |
+| Ingestion | $0 | local embeddings |
+| Graph construction | ~$0.90 | once per course |
+| Lesson | ~$0.03 | system prompt cached |
+| Practice (5 questions) | ~$0.01 | |
+| Open-answer grading | ~$0.001 | Haiku |
 
-`GET /progress/costs` mostra la ripartizione reale per scopo e modello. Ogni job ha un tetto di spesa configurabile (`MAX_JOB_COST_USD`) oltre il quale si interrompe invece di proseguire.
+`GET /progress/costs` shows the actual breakdown by purpose and model. Every job has a configurable spending cap (`MAX_JOB_COST_USD`) beyond which it stops instead of continuing.
 
 ---
 
-## Limiti noti
+## Known limitations
 
-Sono limiti veri, non modestia di facciata.
+These are real limitations, not false modesty.
 
-- **Il riconoscimento formule è integrato ma non validato.** L'euristica di selezione è calibrata su dati veri e testata; la resa di Nougat sulle pagine selezionate no, perché il modello non è ancora mai stato eseguito.
-- **Le figure sono ignorate.** Grafici e diagrammi vengono OCR-izzati come testo o persi. Un modello multimodale sulle pagine risolverebbe, a un costo diverso.
-- **Un solo adapter.** Esiste solo per MIT OpenCourseWare. Moodle, Canvas e Notion hanno metadati analoghi e non sono coperti.
-- **BKT stima un concetto per volta**, senza propagare l'informazione lungo il grafo: sbagliare un concetto avanzato dovrebbe abbassare la fiducia sui suoi prerequisiti, e oggi non succede.
-- **I parametri BKT sono fissi**, non appresi dai dati. Con abbastanza tentativi si stimerebbero per concetto via EM.
-- **Un'istanza sola.** `BackgroundTasks` non sopravvive a un riavvio: un job interrotto va rilanciato a mano (l'ingestione è idempotente, quindi riprende senza duplicare).
-- **La qualità del grafo dipende dal materiale.** Su appunti frammentari i concetti estratti sono rumorosi, e nessun ordinamento salva un input incoerente.
+- **Formula recognition is wired in but not validated.** The selection heuristic is calibrated on real data and tested; Nougat's output quality on the selected pages is not, because the model has never actually been run yet.
+- **Figures are ignored.** Charts and diagrams get OCR'd as text or lost entirely. A multimodal model over the pages would fix this, at a different cost.
+- **Only one adapter.** It exists only for MIT OpenCourseWare. Moodle, Canvas, and Notion have comparable metadata and aren't covered.
+- **BKT estimates one concept at a time**, without propagating information along the graph: getting an advanced concept wrong should lower confidence in its prerequisites, and today it doesn't.
+- **BKT parameters are fixed**, not learned from data. With enough attempts they could be estimated per concept via EM.
+- **Single instance only.** `BackgroundTasks` doesn't survive a restart: an interrupted job has to be relaunched by hand (ingestion is idempotent, so it resumes without duplicating work).
+- **Graph quality depends on the material.** On fragmentary notes the extracted concepts are noisy, and no amount of sorting rescues incoherent input.
 
 ---
 
 ## Roadmap
 
-1. Worker esterno (RQ) e ripresa dei job interrotti
-2. Validare Nougat sulle pagine selezionate e misurarne l'effetto sulle lezioni
-3. Propagazione della padronanza lungo il grafo dei prerequisiti
-4. Adapter per Moodle e Canvas
-5. Comprensione delle figure con modello multimodale
-6. Frontend React con visualizzazione interattiva del grafo
-7. Stima dei parametri BKT dai dati d'uso
+1. External worker (RQ) and resuming interrupted jobs
+2. Validate Nougat on the selected pages and measure its effect on lessons
+3. Mastery propagation along the prerequisite graph
+4. Adapters for Moodle and Canvas
+5. Figure understanding with a multimodal model
+6. React frontend with interactive graph visualization
+7. Estimating BKT parameters from usage data
 
 ---
 
-## Licenza
+## License
 
 MIT.
