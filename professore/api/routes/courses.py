@@ -16,7 +16,7 @@ from professore.knowledge.extractor import build_knowledge_graph
 from professore.llm.client import LLMClient
 from professore.llm.recorder import flush_calls
 from professore.models import Concept, ConceptEdge, Course, Job
-from professore.schemas import ConceptOut, CourseCreate, CourseOut, GraphEdgeOut, GraphOut, JobOut
+from professore.schemas import ConceptOut, CourseCreate, CourseOut, CourseUpdate, GraphEdgeOut, GraphOut, JobOut
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/courses", tags=["corsi"])
@@ -27,7 +27,10 @@ def create_course(payload: CourseCreate, db: Session = Depends(get_db)) -> Cours
     root = Path(payload.source_path).expanduser()
     if not root.is_dir():
         raise HTTPException(400, f"Cartella non trovata nel container: {payload.source_path}")
-    course = Course(name=payload.name, source_path=str(root.resolve()), language=payload.language)
+    course = Course(
+        name=payload.name, source_path=str(root.resolve()), language=payload.language,
+        area_id=payload.area_id,
+    )
     db.add(course)
     db.commit()
     return course
@@ -43,6 +46,20 @@ def get_course(course_id: uuid.UUID, db: Session = Depends(get_db)) -> Course:
     course = db.get(Course, course_id)
     if course is None:
         raise HTTPException(404, "Corso inesistente")
+    return course
+
+
+@router.patch("/{course_id}", response_model=CourseOut)
+def update_course(course_id: uuid.UUID, payload: CourseUpdate, db: Session = Depends(get_db)) -> Course:
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(404, "Corso inesistente")
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data and data["name"] is not None:
+        course.name = data["name"]
+    if "area_id" in data:
+        course.area_id = data["area_id"]
+    db.commit()
     return course
 
 

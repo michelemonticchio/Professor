@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from professore.api.routes import courses, lessons, practice, progress
+from professore.api.routes import areas, chat, courses, lessons, practice, progress
 from professore.db import engine
 
 logging.basicConfig(
@@ -32,7 +32,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(areas.router)
 app.include_router(courses.router)
+app.include_router(chat.router)
 app.include_router(lessons.router)
 app.include_router(practice.router)
 app.include_router(progress.router)

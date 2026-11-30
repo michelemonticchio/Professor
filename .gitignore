@@ -9,3 +9,4 @@ venv/
 data/
 .streamlit/secrets.toml
 models_cache/
+.idea/

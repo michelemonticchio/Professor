@@ -96,8 +96,9 @@ First scheduled lessons:
 
 Then:
 
-- student interface at http://localhost:8501
 - API and interactive docs at http://localhost:8000/docs
+- Streamlit interface at http://localhost:8501
+- React interface (sidebar with theme areas/courses, persistent per-course chat) — requires Node.js, not started by `docker compose`: see `frontend/README.md`
 
 Without Docker: you need a Postgres 16 with the `pgvector` extension, `tesseract-ocr` with the language packs, and `pip install -r requirements.txt`.
 
@@ -247,7 +248,7 @@ professore/
 ├── config.py              settings from .env
 ├── lang.py                course language -> Postgres, Tesseract
 ├── db.py                  engine and sessions
-├── models.py              schema (11 tables)
+├── models.py              schema (16 tables)
 ├── schemas.py             API contracts
 ├── ingestion/
 │   ├── walker.py          recursive scan, dedup by hash
@@ -265,6 +266,7 @@ professore/
 │   └── hybrid.py          dense + lexical, RRF, MMR
 ├── teaching/
 │   ├── prompts.py         the professor's "character"
+│   ├── chat.py            persistent per-course chat (reuses hybrid retrieval)
 │   ├── lesson.py          generation + citation verification
 │   └── practice.py        exercises and grading
 ├── student/
@@ -275,9 +277,11 @@ professore/
 │   └── recorder.py        cost persistence
 └── api/                   FastAPI
 
-app/streamlit_app.py       student interface (REST calls only)
+app/streamlit_app.py       original student interface (REST calls only)
+frontend/                  React interface: theme areas/courses sidebar, persistent per-course chat,
+                           programma/lezione/esercitazione/progressi/materiale tabs
 evals/harness.py           quality metrics
-tests/                     47 tests, no DB and no network
+tests/                     81 tests, no DB and no network
 scripts/                   init_db, ingest
 ```
 
@@ -289,12 +293,18 @@ The two modules marked **pure** (`graph.py`, `bkt.py`) depend on neither the dat
 
 | Method | Endpoint | What it does |
 |---|---|---|
+| `POST` | `/areas` | Create a theme area (groups courses in the sidebar) |
+| `GET` | `/areas` | List theme areas |
+| `DELETE` | `/areas/{id}` | Delete an area (its courses become unassigned) |
 | `POST` | `/courses` | Register a course on a folder |
+| `PATCH` | `/courses/{id}` | Rename a course or move it to another area |
 | `POST` | `/courses/{id}/ingest` | Start ingestion (async job) |
 | `POST` | `/courses/{id}/build-graph` | Extract concepts and prerequisites |
 | `GET` | `/courses/{id}/graph` | Full graph with statistics |
 | `GET` | `/courses/{id}/syllabus` | Lesson sequence |
 | `GET` | `/courses/{id}/jobs` | Job progress and cost |
+| `GET` | `/courses/{id}/chat` | Persistent chat history for the course (per student) |
+| `POST` | `/courses/{id}/chat` | Send a message in the course's persistent chat |
 | `POST` | `/lessons/concept/{id}` | Generate or retrieve the lesson |
 | `POST` | `/lessons/{id}/ask` | Follow-up question |
 | `POST` | `/practice/concept/{id}/questions` | Generate exercises |
@@ -368,7 +378,7 @@ These are real limitations, not false modesty.
 3. Mastery propagation along the prerequisite graph
 4. Adapters for Moodle and Canvas
 5. Figure understanding with a multimodal model
-6. React frontend with interactive graph visualization
+6. Interactive graph visualization in the React frontend (the frontend itself — sidebar, per-course chat, lesson/practice/progress tabs — now exists; the graph is still shown as a stats/list view, not a visual graph)
 7. Estimating BKT parameters from usage data
 
 ---

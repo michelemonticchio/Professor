@@ -11,15 +11,34 @@ class ORM(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+# --- aree tematiche ---------------------------------------------------------
+class AreaCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class AreaOut(ORM):
+    id: uuid.UUID
+    name: str
+    order_index: int
+    created_at: dt.datetime
+
+
 # --- corsi -----------------------------------------------------------------
 class CourseCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     source_path: str = Field(description="Cartella con il materiale; le sottocartelle vengono esplorate")
     language: str = "it"
+    area_id: uuid.UUID | None = None
+
+
+class CourseUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    area_id: uuid.UUID | None = None
 
 
 class CourseOut(ORM):
     id: uuid.UUID
+    area_id: uuid.UUID | None
     name: str
     source_path: str
     status: str
@@ -117,6 +136,20 @@ class AttemptOut(ORM):
     correct: bool
     feedback: str
     misconceptions: list
+
+
+# --- chat per materia --------------------------------------------------------
+class ChatMessageOut(ORM):
+    id: uuid.UUID
+    role: str
+    content: str
+    citations: list
+    created_at: dt.datetime
+
+
+class ChatAsk(BaseModel):
+    student_id: uuid.UUID
+    message: str = Field(min_length=1)
 
 
 # --- studente --------------------------------------------------------------

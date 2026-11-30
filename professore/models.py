@@ -48,12 +48,27 @@ class TimestampMixin:
 
 
 # --------------------------------------------------------------------------
-# Corso e materiale sorgente
+# Aree tematiche e corso
 # --------------------------------------------------------------------------
+class ThemeArea(Base, TimestampMixin):
+    """Raggruppamento di materie nella sidebar. Puramente organizzativo: non
+    influenza ingestione, grafo o retrieval."""
+    __tablename__ = "theme_areas"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(255))
+    order_index: Mapped[int] = mapped_column(Integer, default=0)
+
+    courses: Mapped[list[Course]] = relationship(back_populates="area")
+
+
 class Course(Base, TimestampMixin):
     __tablename__ = "courses"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    area_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("theme_areas.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     name: Mapped[str] = mapped_column(String(255))
     source_path: Mapped[str] = mapped_column(Text)
     # pending -> ingesting -> extracting -> ready | failed
@@ -61,6 +76,7 @@ class Course(Base, TimestampMixin):
     language: Mapped[str] = mapped_column(String(8), default="it")
     stats: Mapped[dict] = mapped_column(JSONB, default=dict)
 
+    area: Mapped[ThemeArea | None] = relationship(back_populates="courses")
     documents: Mapped[list[Document]] = relationship(back_populates="course", cascade="all, delete-orphan")
     concepts: Mapped[list[Concept]] = relationship(back_populates="course", cascade="all, delete-orphan")
 
@@ -246,6 +262,36 @@ class Mastery(Base):
     ease: Mapped[float] = mapped_column(Float, default=2.5)
     last_seen: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_review: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# --------------------------------------------------------------------------
+# Chat per materia
+# --------------------------------------------------------------------------
+class Conversation(Base, TimestampMixin):
+    """La chat personale di uno studente su una materia. Una sola per coppia
+    (corso, studente): non è legata a una lezione specifica."""
+    __tablename__ = "conversations"
+    __table_args__ = (UniqueConstraint("course_id", "student_id", name="uq_conversation_course_student"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    course_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"), index=True)
+
+
+class ChatMessage(Base, TimestampMixin):
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        Index("ix_chat_messages_conv_created", "conversation_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(16))   # user | assistant
+    content: Mapped[str] = mapped_column(Text)
+    # Stessa forma di Lesson.citations: [{marker, chunk_id, source, page_start, page_end}]
+    citations: Mapped[list] = mapped_column(JSONB, default=list)
 
 
 # --------------------------------------------------------------------------
